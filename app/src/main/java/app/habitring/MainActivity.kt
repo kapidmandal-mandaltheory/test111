@@ -68,6 +68,11 @@ class MainActivity : Activity() {
             else if (Settings.canDrawOverlays(this)) restart()
             else startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
+        text("Swipe inward from the grey bar on the screen edge, or just tap it. Start on the bar, not at the very edge of the screen.", 13f)
+        button("Show the circle now (test)") {
+            if (Settings.canDrawOverlays(this)) startForegroundService(Intent(this, EdgeService::class.java).setAction("open"))
+            else toast("Turn on Show swipe handle and allow Display over other apps first")
+        }
         choice("left", if (s.p.getBoolean("left", false)) 0 else 1, "Left edge", "Right edge") {
             s.p.edit().putBoolean("left", it == 0).apply(); restart() }
         text("Background behind the circle")

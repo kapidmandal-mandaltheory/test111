@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.IBinder
 import android.view.*
 import android.widget.FrameLayout
 import kotlin.math.abs
@@ -12,32 +13,46 @@ class EdgeService : Service() {
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private var handle: View? = null
     private var overlay: View? = null
-    override fun onBind(i: Intent?) = null
+    override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        val d = resources.displayMetrics.density
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("edge", "Edge swipe", NotificationManager.IMPORTANCE_MIN))
+            .createNotificationChannel(NotificationChannel("edge", "Edge swipe", NotificationManager.IMPORTANCE_LOW))
+        val tap = PendingIntent.getService(this, 0, Intent(this, EdgeService::class.java).setAction("open"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         startForeground(1, Notification.Builder(this, "edge").setSmallIcon(android.R.drawable.ic_menu_today)
-            .setContentTitle("Swipe from the edge to see your habits").build())
-        close(); handle?.let { wm.removeView(it) }; handle = null
+            .setContentTitle("Habit Ring").setContentText("Tap to open your circle").setContentIntent(tap).build())
         if (!android.provider.Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
         val left = Store(this).p.getBoolean("left", false)
-        val d = resources.displayMetrics.density
-        var x0 = 0f
-        handle = View(this).apply {
-            background = GradientDrawable().apply { setColor(0x66777068); cornerRadius = 8 * d }
-            setOnTouchListener { _, e ->
-                if (e.action == MotionEvent.ACTION_DOWN) x0 = e.rawX
-                if (e.action == MotionEvent.ACTION_MOVE && abs(e.rawX - x0) > 24 * d && overlay == null) open(left)
-                true
-            }
-            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                if (Build.VERSION.SDK_INT >= 29) v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
-            }
+        val wantOpen = i?.action == "open"
+        if (wantOpen && handle != null) { if (overlay == null) open(left); return START_STICKY }
+        close(); handle?.let { wm.removeView(it) }; handle = null
+
+        val pill = View(this).apply {
+            background = GradientDrawable().apply { setColor(0xCC777068.toInt()); cornerRadius = 4 * d }
         }
-        val lp = params((16 * d).toInt(), (160 * d).toInt())
-        lp.gravity = Gravity.CENTER_VERTICAL or if (left) Gravity.LEFT else Gravity.RIGHT
-        wm.addView(handle, lp)
+        val box = FrameLayout(this)
+        box.addView(pill, FrameLayout.LayoutParams((8 * d).toInt(), (120 * d).toInt(),
+            Gravity.CENTER_VERTICAL or (if (left) Gravity.RIGHT else Gravity.LEFT)))
+        var x0 = 0f
+        var y0 = 0f
+        box.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY }
+                MotionEvent.ACTION_MOVE -> if (overlay == null && abs(e.rawX - x0) > 16 * d) open(left)
+                MotionEvent.ACTION_UP -> if (overlay == null && abs(e.rawX - x0) < 8 * d && abs(e.rawY - y0) < 8 * d) open(left)
+            }
+            true
+        }
+        box.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (Build.VERSION.SDK_INT >= 29) v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+        }
+        handle = box
+        val lp = params((48 * d).toInt(), (240 * d).toInt())
+        lp.gravity = Gravity.CENTER_VERTICAL or (if (left) Gravity.LEFT else Gravity.RIGHT)
+        wm.addView(box, lp)
+        if (wantOpen) open(left)
         return START_STICKY
     }
 

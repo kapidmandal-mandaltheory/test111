@@ -7,7 +7,7 @@ import kotlin.math.*
 class RingView(c: Context, private val onCenter: () -> Unit) : View(c) {
     private val s = Store(c)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val step = 360f / 42
+    private val step get() = 360f / s.count
     private val ink = 0xFF33312E.toInt()
 
     private fun circle(r: Float) = RectF(width / 2f - r, height / 2f - r, width / 2f + r, height / 2f + r)
@@ -24,12 +24,12 @@ class RingView(c: Context, private val onCenter: () -> Unit) : View(c) {
 
     override fun onDraw(cv: Canvas) {
         val x = width / 2f; val y = height / 2f
-        val habits = s.habits; val today = s.today
+        val habits = s.habits; val today = s.today; val n = s.count
         cv.drawCircle(x, y, width / 2f, fill(0xFFF1EDE3.toInt()))
         val t = if (habits.isEmpty()) 0f else (outer - inner) / habits.size
         habits.forEachIndexed { i, h ->
             val r2 = outer - i * t; val r1 = r2 - t
-            for (d in 0 until 42) {
+            for (d in 0 until n) {
                 val path = sector(-90 + d * step, r1, r2)
                 if (s.done(h, d)) {
                     cv.drawPath(path, fill(if (i % 2 == 0) 0xFF918D87.toInt() else 0xFFB0ACA5.toInt()))
@@ -43,8 +43,9 @@ class RingView(c: Context, private val onCenter: () -> Unit) : View(c) {
             }
         }
         paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.DEFAULT
         fill(ink).textSize = width * .027f
-        for (d in 0 until 42) {
+        for (d in 0 until n) {
             val a = Math.toRadians((-90 + (d + .5) * step))
             paint.color = if (d <= today) ink else 0xFFA8A39A.toInt()
             paint.isFakeBoldText = d == today
@@ -60,21 +61,28 @@ class RingView(c: Context, private val onCenter: () -> Unit) : View(c) {
             cv.drawTextOnPath(h.take(26), arc, 0f, 0f, paint)
             paint.clearShadowLayer()
         }
-        fill(ink).textSize = width * .045f
-        cv.drawText(if (today >= 42) "Cycle done" else "Day ${today + 1}", x, y, paint)
-        paint.textSize = width * .03f
-        cv.drawText("Edit habits", x, y + width * .06f, paint)
+        paint.typeface = Typeface.DEFAULT
+        val title = if (s.month) java.time.LocalDate.now().month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())
+            else if (today >= 42) "Cycle done" else "Day ${today + 1}"
+        fill(ink).textSize = width * .042f
+        cv.drawText(title, x, y - width * .01f, paint)
+        paint.textSize = width * .024f
+        cv.drawText("Tap: edit habits", x, y + width * .04f, paint)
+        cv.drawText("Hold: switch view", x, y + width * .075f, paint)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (e.action != MotionEvent.ACTION_UP) return true
         val dx = e.x - width / 2f; val dy = e.y - height / 2f
         val r = hypot(dx, dy)
-        if (r < inner) { onCenter(); return true }
+        if (r < inner) {
+            if (e.eventTime - e.downTime > 600) { s.month = !s.month; invalidate() } else onCenter()
+            return true
+        }
         val habits = s.habits
         if (r > outer || habits.isEmpty()) return true
         val a = (Math.toDegrees(atan2(dy, dx).toDouble()) + 450) % 360
-        val d = (a / step).toInt().coerceIn(0, 41)
+        val d = (a / step).toInt().coerceIn(0, s.count - 1)
         val i = ((outer - r) / ((outer - inner) / habits.size)).toInt().coerceIn(0, habits.size - 1)
         if (d <= s.today) { s.toggle(habits[i], d); invalidate() }
         return true

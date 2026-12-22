@@ -1,4 +1,5 @@
 package app.habitring
+import android.animation.ValueAnimator
 import android.app.*
 import android.content.Intent
 import android.graphics.*
@@ -7,41 +8,44 @@ import android.os.Build
 import android.os.IBinder
 import android.view.*
 import android.widget.FrameLayout
-import kotlin.math.abs
 
 class EdgeService : Service() {
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private var handle: View? = null
-    private var overlay: View? = null
+    private var overlay: Overlay? = null
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        val p = Store(this).p
         val d = resources.displayMetrics.density
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("edge", "Edge swipe", NotificationManager.IMPORTANCE_LOW))
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.deleteNotificationChannel("edge")
+        nm.createNotificationChannel(NotificationChannel("edge2", "Swipe bar running", NotificationManager.IMPORTANCE_MIN))
         val tap = PendingIntent.getService(this, 0, Intent(this, EdgeService::class.java).setAction("open"),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        startForeground(1, Notification.Builder(this, "edge").setSmallIcon(android.R.drawable.ic_menu_today)
+        startForeground(1, Notification.Builder(this, "edge2").setSmallIcon(android.R.drawable.ic_menu_today)
             .setContentTitle("Habit Ring").setContentText("Tap to open your circle").setContentIntent(tap).build())
         if (!android.provider.Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
-        val left = Store(this).p.getBoolean("left", false)
+        val left = p.getBoolean("left", false)
         val wantOpen = i?.action == "open"
-        if (wantOpen && handle != null) { if (overlay == null) open(left); return START_STICKY }
+        if (wantOpen && handle != null) { open(left); return START_STICKY }
         close(); handle?.let { wm.removeView(it) }; handle = null
 
-        val pill = View(this).apply {
-            background = GradientDrawable().apply { setColor(0xCC777068.toInt()); cornerRadius = 4 * d }
-        }
+        val len = (p.getInt("barLen", 120) * d).toInt()
+        val thick = (p.getInt("barThick", 8) * d).toInt()
+        val winH = maxOf(len, (64 * d).toInt())
+        val shade = Color.argb(p.getInt("barAlpha", 80) * 255 / 100, 0x77, 0x70, 0x68)
+        val pill = View(this).apply { background = GradientDrawable().apply { setColor(shade); cornerRadius = thick / 2f } }
         val box = FrameLayout(this)
-        box.addView(pill, FrameLayout.LayoutParams((8 * d).toInt(), (120 * d).toInt(),
-            Gravity.CENTER_VERTICAL or (if (left) Gravity.RIGHT else Gravity.LEFT)))
+        box.addView(pill, FrameLayout.LayoutParams(thick, len, Gravity.CENTER_VERTICAL or (if (left) Gravity.RIGHT else Gravity.LEFT)))
+        val inward = if (left) 1 else -1
         var x0 = 0f
         var y0 = 0f
         box.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY }
-                MotionEvent.ACTION_MOVE -> if (overlay == null && abs(e.rawX - x0) > 16 * d) open(left)
-                MotionEvent.ACTION_UP -> if (overlay == null && abs(e.rawX - x0) < 8 * d && abs(e.rawY - y0) < 8 * d) open(left)
+                MotionEvent.ACTION_MOVE -> if ((e.rawX - x0) * inward > 16 * d) open(left)
+                MotionEvent.ACTION_UP -> if (Math.abs(e.rawX - x0) < 8 * d && Math.abs(e.rawY - y0) < 8 * d) open(left)
             }
             true
         }
@@ -49,42 +53,50 @@ class EdgeService : Service() {
             if (Build.VERSION.SDK_INT >= 29) v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
         }
         handle = box
-        val lp = params((48 * d).toInt(), (240 * d).toInt())
-        lp.gravity = Gravity.CENTER_VERTICAL or (if (left) Gravity.LEFT else Gravity.RIGHT)
+        val lp = WindowManager.LayoutParams((48 * d).toInt(), winH, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
+        lp.gravity = Gravity.TOP or (if (left) Gravity.LEFT else Gravity.RIGHT)
+        lp.y = (resources.displayMetrics.heightPixels - winH) * p.getInt("barPos", 50) / 100
         wm.addView(box, lp)
         if (wantOpen) open(left)
         return START_STICKY
     }
 
-    private fun params(w: Int, h: Int) = WindowManager.LayoutParams(w, h,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
-
     private fun open(left: Boolean) {
+        if (overlay != null) return
         val p = Store(this).p
         val mode = p.getInt("mode", 0)
         val strength = p.getInt("strength", 50)
         val m = resources.displayMetrics
         val pct = if (p.getBoolean("auto", true)) 96 else p.getInt("size", 85)
         val size = minOf(m.widthPixels, m.heightPixels) * pct / 100
-        val root = FrameLayout(this)
+        val root = Overlay(this, left) { o -> if (overlay === o) close() }
         val ring = RingView(this) {
             close()
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         root.addView(ring, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-        root.setOnClickListener { close() }
-        val lp = params(-1, -1)
-        if (mode == 0 && Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled) {
+        val lp = WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
+        val blur = mode == 0 && Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled
+        if (blur) {
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            lp.blurBehindRadius = strength
-            root.setBackgroundColor(0x22000000)
+            lp.blurBehindRadius = 1
+            root.setBackgroundColor(Color.argb(40, 0, 0, 0))
         } else if (mode != 2) root.setBackgroundColor(Color.argb(strength * 2, 0, 0, 0))
         wm.addView(root, lp)
         overlay = root
+        if (blur) ValueAnimator.ofInt(1, maxOf(1, strength)).apply {
+            duration = 250
+            addUpdateListener { a ->
+                if (overlay === root) { lp.blurBehindRadius = a.animatedValue as Int; wm.updateViewLayout(root, lp) }
+            }
+            start()
+        }
         ring.translationX = (if (left) -1f else 1f) * m.widthPixels
         ring.animate().translationX(0f).setDuration(260)
     }
-    private fun close() { overlay?.let { wm.removeView(it) }; overlay = null }
+
+    private fun close() { overlay?.let { try { wm.removeView(it) } catch (e: Exception) { } }; overlay = null }
     override fun onDestroy() { close(); handle?.let { wm.removeView(it) } }
 }

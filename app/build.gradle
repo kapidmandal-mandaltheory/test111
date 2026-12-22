@@ -1,0 +1,24 @@
+plugins { id "com.android.application"; id "org.jetbrains.kotlin.android" }
+def vc = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+android {
+  namespace "app.habitring"
+  compileSdk 34
+  defaultConfig {
+    applicationId "app.habitring"
+    minSdk 26
+    targetSdk 34
+    versionCode vc
+    versionName "1.${vc}"
+    resValue "string", "repo", System.getenv("RELEASE_REPO") ?: System.getenv("GITHUB_REPOSITORY") ?: ""
+  }
+  signingConfigs { release {
+    storeFile file("/tmp/habit.jks")
+    storePassword "habitring1"
+    keyAlias "habit"
+    keyPassword "habitring1"
+  } }
+  buildTypes { release { signingConfig signingConfigs.release } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  lint { checkReleaseBuilds false; abortOnError false }
+  kotlinOptions { jvmTarget = "17" }
+}

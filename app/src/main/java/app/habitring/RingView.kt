@@ -31,15 +31,17 @@ class RingView(c: Context, private val onCenter: () -> Unit) : View(c) {
             val r2 = outer - i * t; val r1 = r2 - t
             for (d in 0 until n) {
                 val path = sector(-90 + d * step, r1, r2)
+                cv.drawPath(path, fill(Ui.tint(Ui.color(i), 0x38)))
                 if (s.done(h, d)) {
-                    cv.drawPath(path, fill(if (i % 2 == 0) 0xFF918D87.toInt() else 0xFFB0ACA5.toInt()))
+                    cv.drawPath(path, fill(Ui.color(i)))
                     cv.save(); cv.clipPath(path)
                     line(0x8833312E.toInt(), width * .0015f)
                     var k = -width.toFloat()
                     while (k < width) { cv.drawLine(k, height.toFloat(), k + width, 0f, paint); k += width * .008f }
                     cv.restore()
-                } else if (d == today) cv.drawPath(path, fill(0x55E0B94A))
+                }
                 cv.drawPath(path, line(0x77555049, width * .0015f))
+                if (d == today) cv.drawPath(path, line(ink, width * .004f))
             }
         }
         paint.textAlign = Paint.Align.CENTER
